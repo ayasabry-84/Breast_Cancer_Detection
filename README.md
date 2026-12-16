@@ -1,4 +1,3 @@
-# Breast_Cancer_Detection
 # Breast Cancer Classification: Model Comparison
 
 A Data Mining project that compares three machine-learning models (Logistic Regression, SVM and Decision Tree) for classifying breast tumor samples as **Malignant** or **Benign**, with an interactive Streamlit web app.
