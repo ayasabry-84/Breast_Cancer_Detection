@@ -33,6 +33,23 @@ def load_test():
 models = load_models()
 X_test, y_test = load_test()
 
+# Models shown in the "Predict & compare" tab (all 3 are still compared in the performance tab)
+PREDICT_MODELS = ["Logistic Regression", "SVM"]
+pred_models = {n: models[n] for n in PREDICT_MODELS if n in models}
+
+
+def best_model_name():
+    """Best model by the notebook's CV rule: recall -> f1 -> roc_auc (training-set CV only)."""
+    path = BASE / "cv_results.csv"
+    if not path.exists():
+        return None
+    cv = pd.read_csv(path).set_index("Model")
+    cols = [c for c in ["recall", "f1", "roc_auc"] if c in cv.columns]
+    return cv.sort_values(cols, ascending=False).index[0] if cols else None
+
+
+BEST = best_model_name()
+
 
 def label(p):
     return "Malignant" if p == 1 else "Benign"
@@ -54,6 +71,10 @@ with tab1:
         "Input source", ["Test-set sample", "Manual input", "Upload CSV"], horizontal=True
     )
 
+    if BEST in pred_models:
+        st.caption(f"Showing {' and '.join(pred_models)}. ⭐ = best model, chosen by cross-validation "
+                   "(Recall, then F1, then ROC-AUC) before looking at the test set.")
+
     if source in ("Test-set sample", "Manual input"):
         row, actual = None, None
         if source == "Test-set sample":
@@ -72,13 +93,15 @@ with tab1:
                 values[f] = cols[i % 3].slider(f, 1, 10, default, key=f"in_{f}")
             row = pd.DataFrame([values])[FEATURES]
 
-        if st.button("Predict with all models"):
-            cols = st.columns(len(models))
-            for col, (name, model) in zip(cols, models.items()):
+        if st.button("Predict"):
+            cols = st.columns(len(pred_models))
+            for col, (name, model) in zip(cols, pred_models.items()):
                 pred = model.predict(row)[0]
                 prob = model.predict_proba(row)[0, 1]
                 with col:
-                    st.subheader(name)
+                    st.subheader(f"⭐ {name}" if name == BEST else name)
+                    if name == BEST:
+                        st.caption("Best model (selected by cross-validation)")
                     (st.error if pred == 1 else st.success)(f"**{label(pred)}**")
                     st.metric("P(Malignant)", f"{prob * 100:.2f}%")
             if actual:
@@ -98,7 +121,7 @@ with tab1:
             else:
                 new_data = new_data[FEATURES]
                 out = pd.DataFrame(index=new_data.index)
-                for name, model in models.items():
+                for name, model in pred_models.items():
                     out[f"{name} - Prediction"] = np.where(
                         model.predict(new_data) == 1, "Malignant", "Benign"
                     )
