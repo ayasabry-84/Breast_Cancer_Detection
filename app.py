@@ -100,12 +100,19 @@ with tab1:
                 prob = model.predict_proba(row)[0, 1]
                 with col:
                     st.subheader(f"⭐ {name}" if name == BEST else name)
-                    if name == BEST:
-                        st.caption("Best model (selected by cross-validation)")
                     (st.error if pred == 1 else st.success)(f"**{label(pred)}**")
-                    st.metric("P(Malignant)", f"{prob * 100:.2f}%")
+                    m1, m2 = st.columns(2)
+                    m1.metric("P(Benign)", f"{(1 - prob) * 100:.2f}%")
+                    m2.metric("P(Malignant)", f"{prob * 100:.2f}%")
+                    if name == BEST:
+                        st.caption("⭐ Best model (selected by cross-validation)")
             if actual:
                 st.info(f"Actual label: **{actual}**")
+            st.caption(
+                "P(Malignant) is the model's estimated probability that the sample is Malignant; "
+                "P(Benign) = 100% - P(Malignant). The model predicts Malignant when P(Malignant) is above 50%. "
+                "It is a model score, not a medical risk."
+            )
 
     else:
         st.caption(
