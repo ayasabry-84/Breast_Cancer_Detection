@@ -2,93 +2,169 @@ import joblib
 import numpy as np
 import pandas as pd
 import streamlit as st
-from sklearn.datasets import load_breast_cancer
+import matplotlib.pyplot as plt
+from pathlib import Path
+from sklearn.metrics import (
+    accuracy_score, precision_score, recall_score, f1_score,
+    roc_auc_score, confusion_matrix, roc_curve, ConfusionMatrixDisplay,
+)
 
-st.set_page_config(page_title="Breast Cancer Classifier", page_icon="🔬")
+st.set_page_config(page_title="Breast Cancer Model Comparison", page_icon="🔬", layout="wide")
 
-MODEL_PATH = "breast_cancer_model.joblib"
+FEATURES = [
+    "clump_thickness", "cell_size_uniformity", "cell_shape_uniformity",
+    "marginal_adhesion", "epithelial_cell_size", "bare_nuclei",
+    "bland_chromatin", "normal_nucleoli", "mitoses",
+]
+BASE = Path(__file__).parent
 
 
 @st.cache_resource
-def load_model():
-    return joblib.load(MODEL_PATH)
+def load_models():
+    return joblib.load(BASE / "all_models.joblib")
 
 
 @st.cache_data
-def load_data():
-    data = load_breast_cancer(as_frame=True)
-    X = data.data
-    y = (data.target == 0).astype(int)  # Malignant = 1, Benign = 0
-    return X, y, list(data.feature_names)
+def load_test():
+    df = pd.read_csv(BASE / "test_data.csv")
+    return df[FEATURES], df["malignant"]
 
 
-model = load_model()
-X_all, y_all, FEATURES = load_data()
+models = load_models()
+X_test, y_test = load_test()
 
-st.title("🔬 Breast Cancer Classification")
+
+def label(p):
+    return "Malignant" if p == 1 else "Benign"
+
+
+st.title("🔬 Breast Cancer Classification: Model Comparison")
 st.warning(
     "Educational Data Mining project only. This is NOT a diagnostic tool. "
     "Do not enter real patient data or use the output for medical decisions."
 )
 
+tab1, tab2 = st.tabs(["Predict & compare", "Test-set performance"])
 
-def show_result(pred, prob_malignant):
-    label = "Malignant" if pred == 1 else "Benign"
-    if pred == 1:
-        st.error(f"Prediction: **{label}**")
-    else:
-        st.success(f"Prediction: **{label}**")
-    c1, c2 = st.columns(2)
-    c1.metric("P(Benign)", f"{(1 - prob_malignant) * 100:.2f}%")
-    c2.metric("P(Malignant)", f"{prob_malignant * 100:.2f}%")
-
-
-tab1, tab2, tab3 = st.tabs(["Dataset sample", "Upload CSV", "Manual input"])
-
-# ---- Tab 1: pick a sample from the original dataset (demo) ----
+# ------------------------------------------------------------------
+# Tab 1: predict with all models side by side
+# ------------------------------------------------------------------
 with tab1:
-    st.caption("Demo only: samples come from the original WDBC dataset.")
-    idx = st.number_input("Sample index", 0, len(X_all) - 1, 0, step=1)
-    sample = X_all.iloc[[int(idx)]]
-    if st.button("Predict sample"):
-        pred = model.predict(sample)[0]
-        prob = model.predict_proba(sample)[0, 1]
-        show_result(pred, prob)
-        actual = "Malignant" if y_all.iloc[int(idx)] == 1 else "Benign"
-        st.info(f"Actual label: **{actual}**")
-    with st.expander("Show feature values"):
-        st.dataframe(sample.T)
+    source = st.radio(
+        "Input source", ["Test-set sample", "Manual input", "Upload CSV"], horizontal=True
+    )
 
-# ---- Tab 2: CSV upload ----
-with tab2:
-    st.caption("The CSV must contain all 30 feature columns with the same names.")
-    file = st.file_uploader("Upload CSV", type="csv")
-    if file is not None:
-        new_data = pd.read_csv(file)
-        missing = [c for c in FEATURES if c not in new_data.columns]
-        if missing:
-            st.error(f"Missing columns: {missing}")
+    if source in ("Test-set sample", "Manual input"):
+        row, actual = None, None
+        if source == "Test-set sample":
+            st.caption("Samples come from the held-out test set (never used for training).")
+            idx = int(st.number_input("Sample index", 0, len(X_test) - 1, 0, step=1))
+            row = X_test.iloc[[idx]]
+            actual = label(y_test.iloc[idx])
+            with st.expander("Show feature values"):
+                st.dataframe(row.T)
         else:
-            new_data = new_data[FEATURES]
-            preds = model.predict(new_data)
-            probs = model.predict_proba(new_data)[:, 1]
-            out = pd.DataFrame({
-                "Prediction": np.where(preds == 1, "Malignant", "Benign"),
-                "P(Malignant)": probs.round(4),
-            })
-            st.dataframe(out)
+            st.caption("Each feature is scored from 1 to 10 in this dataset.")
+            values = {}
+            cols = st.columns(3)
+            for i, f in enumerate(FEATURES):
+                default = int(X_test[f].median()) if X_test[f].notna().any() else 1
+                values[f] = cols[i % 3].slider(f, 1, 10, default, key=f"in_{f}")
+            row = pd.DataFrame([values])[FEATURES]
 
-# ---- Tab 3: manual input (defaults = dataset mean) ----
-with tab3:
-    st.caption("Default values are the dataset means.")
-    values = {}
-    cols = st.columns(3)
-    for i, f in enumerate(FEATURES):
-        values[f] = cols[i % 3].number_input(
-            f, value=float(X_all[f].mean()), format="%.4f", key=f"in_{f}"
+        if st.button("Predict with all models"):
+            cols = st.columns(len(models))
+            for col, (name, model) in zip(cols, models.items()):
+                pred = model.predict(row)[0]
+                prob = model.predict_proba(row)[0, 1]
+                with col:
+                    st.subheader(name)
+                    (st.error if pred == 1 else st.success)(f"**{label(pred)}**")
+                    st.metric("P(Malignant)", f"{prob * 100:.2f}%")
+            if actual:
+                st.info(f"Actual label: **{actual}**")
+
+    else:
+        st.caption(
+            "CSV must contain these 9 columns: " + ", ".join(FEATURES)
+            + ". Missing values in bare_nuclei are handled automatically."
         )
-    if st.button("Predict manual input"):
-        row = pd.DataFrame([values])[FEATURES]
-        pred = model.predict(row)[0]
-        prob = model.predict_proba(row)[0, 1]
-        show_result(pred, prob)
+        file = st.file_uploader("Upload CSV", type="csv")
+        if file is not None:
+            new_data = pd.read_csv(file)
+            missing = [c for c in FEATURES if c not in new_data.columns]
+            if missing:
+                st.error(f"Missing columns: {missing}")
+            else:
+                new_data = new_data[FEATURES]
+                out = pd.DataFrame(index=new_data.index)
+                for name, model in models.items():
+                    out[f"{name} - Prediction"] = np.where(
+                        model.predict(new_data) == 1, "Malignant", "Benign"
+                    )
+                    out[f"{name} - P(Malignant)"] = model.predict_proba(new_data)[:, 1].round(4)
+                st.dataframe(out)
+
+
+# ------------------------------------------------------------------
+# Tab 2: held-out test-set performance
+# ------------------------------------------------------------------
+@st.cache_data
+def evaluate(_models):
+    rows, cms, rocs = [], {}, {}
+    for name, model in _models.items():
+        y_pred = model.predict(X_test)
+        y_prob = model.predict_proba(X_test)[:, 1]
+        cm = confusion_matrix(y_test, y_pred)
+        tn, fp, fn, tp = cm.ravel()
+        cms[name] = cm
+        fpr, tpr, _ = roc_curve(y_test, y_prob)
+        rocs[name] = (fpr, tpr, roc_auc_score(y_test, y_prob))
+        rows.append({
+            "Model": name,
+            "Accuracy": accuracy_score(y_test, y_pred),
+            "Precision": precision_score(y_test, y_pred),
+            "Recall": recall_score(y_test, y_pred),
+            "Specificity": tn / (tn + fp),
+            "F1": f1_score(y_test, y_pred),
+            "ROC-AUC": roc_auc_score(y_test, y_prob),
+            "FN": fn, "FP": fp,
+        })
+    return pd.DataFrame(rows).set_index("Model").round(4), cms, rocs
+
+
+with tab2:
+    st.caption(
+        f"Held-out test set: {len(X_test)} samples. Malignant = positive class. "
+        "FN = malignant sample predicted as benign (the key error here)."
+    )
+    results_df, cms, rocs = evaluate(models)
+    st.dataframe(results_df, width="stretch")
+
+    cv_path = BASE / "cv_results.csv"
+    if cv_path.exists():
+        with st.expander("Cross-validation results on the training set (used to select the final model)"):
+            st.dataframe(pd.read_csv(cv_path).set_index("Model"), width="stretch")
+            st.caption("The final model was chosen from this table before looking at the test set.")
+
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        fig, axes = plt.subplots(1, len(cms), figsize=(12, 3.8))
+        for ax, (name, cm) in zip(np.atleast_1d(axes), cms.items()):
+            ConfusionMatrixDisplay(cm, display_labels=["Benign", "Malignant"]).plot(
+                ax=ax, cmap="Blues", colorbar=False
+            )
+            ax.set_title(f"{name}\nFN = {cm[1, 0]}, FP = {cm[0, 1]}", fontsize=10)
+        plt.tight_layout()
+        st.pyplot(fig)
+    with c2:
+        fig2, ax2 = plt.subplots(figsize=(5, 4.2))
+        for name, (fpr, tpr, auc) in rocs.items():
+            ax2.plot(fpr, tpr, linewidth=2, label=f"{name} (AUC = {auc:.3f})")
+        ax2.plot([0, 1], [0, 1], "k--", label="Random guess")
+        ax2.set_xlabel("False Positive Rate")
+        ax2.set_ylabel("True Positive Rate (Recall)")
+        ax2.set_title("ROC Curves (Malignant = positive)")
+        ax2.legend(loc="lower right", fontsize=8)
+        plt.tight_layout()
+        st.pyplot(fig2)
